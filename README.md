@@ -213,6 +213,8 @@ The picture is one ffmpeg run built from the same plan as a conversion, so what 
 
 ## License
 
+Released under the [MIT License](LICENSE).
+
 The app downloads [ffmpeg](https://ffmpeg.org) as a separate executable from its builders; it is not part of this repository or of the installer and keeps its own licence.
 
 <div align="center">
