@@ -50,6 +50,23 @@ impl Default for Panel {
     }
 }
 
+/// A named set of the batch panel's choices, made on Settings > Templates and picked in the panel. The entries are
+/// named by id, like a row's `RunChoice`, so editing a preset changes what every template using it does. The cut is
+/// not part of it: it belongs to a file and is never saved.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Template {
+    pub id: String,
+    pub name: String,
+    pub preset_id: String,
+    pub size_id: String,
+    pub audio_id: String,
+    pub metadata_id: String,
+    pub effects_id: String,
+    pub audio_effects_id: String,
+    pub destination_id: String,
+    pub overwrite: Overwrite,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -85,6 +102,8 @@ pub struct Settings {
     pub metadata: Vec<MetadataCleanup>,
     /// The selected one.
     pub metadata_id: String,
+    /// The saved sets of panel choices. A fresh install has none: a template is something the user makes.
+    pub templates: Vec<Template>,
     /// The user's destinations (a name and a folder). "Source Folder", beside each file, is the window's own
     /// choice and is never stored.
     pub destinations: Vec<Destination>,
@@ -97,6 +116,8 @@ pub struct Settings {
     pub notify: bool,
     /// The work view's own panel choices.
     pub work: Panel,
+    /// The batch view was the one on screen: the app opens on it again.
+    pub batch: bool,
 }
 
 impl Default for Settings {
@@ -119,11 +140,13 @@ impl Default for Settings {
             audio_effects_id: effects::SOUND_STANDARD_ID.to_owned(),
             metadata: metadata::defaults(),
             metadata_id: metadata::STANDARD_ID.to_owned(),
+            templates: Vec::new(),
             destinations: Vec::new(),
             destination_id: SOURCE_ID.to_owned(),
             overwrite: Overwrite::Skip,
             parallel: 1,
             notify: true,
+            batch: false,
             work: Panel::seeded(true),
         }
     }
@@ -179,6 +202,7 @@ impl Settings {
         if self.destination_id != SOURCE_ID && !self.destinations.iter().any(|d| d.id == self.destination_id) {
             self.destination_id = SOURCE_ID.to_owned();
         }
+        self.templates = self.templates.iter().map(|t| self.template_resolved(t)).collect();
         self.parallel = self.parallel.clamp(1, max_parallel());
         // The work view's panel: copied from the batch view's the first time (an older file has none), then its own.
         if !self.work.initialised {
@@ -203,6 +227,84 @@ impl Settings {
         w.parallel = w.parallel.clamp(1, max_parallel());
         self.work = w;
         self
+    }
+
+    /// `t` with every choice pointing at something that exists: an entry deleted since the template was made reads as the
+    /// first preset or tags entry, the original size or audio, no effects, the source folder.
+    pub fn template_resolved(&self, t: &Template) -> Template {
+        let mut t = t.clone();
+        if !self.presets.iter().any(|p| p.id == t.preset_id) {
+            t.preset_id = self.presets[0].id.clone();
+        }
+        if t.size_id != ORIGINAL_ID && !self.sizes.iter().any(|z| z.id == t.size_id) {
+            t.size_id = ORIGINAL_ID.to_owned();
+        }
+        if t.audio_id != audio::ORIGINAL_ID && !self.audios.iter().any(|a| a.id == t.audio_id) {
+            t.audio_id = audio::ORIGINAL_ID.to_owned();
+        }
+        if !self.metadata.iter().any(|m| m.id == t.metadata_id) {
+            t.metadata_id = self.metadata[0].id.clone();
+        }
+        if t.effects_id != effects::NONE_ID && !self.effects.iter().any(|e| e.id == t.effects_id) {
+            t.effects_id = effects::NONE_ID.to_owned();
+        }
+        if t.audio_effects_id != effects::NONE_ID && !self.audio_effects.iter().any(|e| e.id == t.audio_effects_id) {
+            t.audio_effects_id = effects::NONE_ID.to_owned();
+        }
+        if t.destination_id != SOURCE_ID && !self.destinations.iter().any(|d| d.id == t.destination_id) {
+            t.destination_id = SOURCE_ID.to_owned();
+        }
+        t
+    }
+
+    /// A new template holding the batch panel's choices as they are now (the audio as the panel shows it).
+    pub fn template_from_panel(&self, name: &str) -> Template {
+        Template {
+            id: engine::preset::new_id(),
+            name: name.to_owned(),
+            preset_id: self.preset_id.clone(),
+            size_id: self.size_id.clone(),
+            audio_id: self.effective_audio_id(),
+            metadata_id: self.metadata_id.clone(),
+            effects_id: self.effects_id.clone(),
+            audio_effects_id: self.audio_effects_id.clone(),
+            destination_id: self.destination_id.clone(),
+            overwrite: self.overwrite,
+        }
+    }
+
+    /// Set the batch panel to the template `id`; false when there is none of that id.
+    pub fn apply_template(&mut self, id: &str) -> bool {
+        let Some(t) = self.templates.iter().find(|t| t.id == id).map(|t| self.template_resolved(t)) else {
+            return false;
+        };
+        self.preset_id = t.preset_id;
+        self.size_id = t.size_id;
+        self.audio_id = t.audio_id;
+        self.metadata_id = t.metadata_id;
+        self.effects_id = t.effects_id;
+        self.audio_effects_id = t.audio_effects_id;
+        self.destination_id = t.destination_id;
+        self.overwrite = t.overwrite;
+        true
+    }
+
+    /// The template the batch panel shows right now: the first whose choices are the panel's. None once one of them is
+    /// changed. The audio is compared as shown: what the preset's container cannot hold reads as the original.
+    pub fn matching_template(&self) -> Option<&Template> {
+        let audio_shown = self.effective_audio_id();
+        self.templates.iter().find(|t| {
+            let t = self.template_resolved(t);
+            let audio = self.effective_audio_id_of(&Panel { preset_id: t.preset_id.clone(), audio_id: t.audio_id.clone(), ..self.panel() });
+            t.preset_id == self.preset_id
+                && t.size_id == self.size_id
+                && audio == audio_shown
+                && t.metadata_id == self.metadata_id
+                && t.effects_id == self.effects_id
+                && t.audio_effects_id == self.audio_effects_id
+                && t.destination_id == self.destination_id
+                && t.overwrite == self.overwrite
+        })
     }
 
     /// The batch view's panel choices.
@@ -409,6 +511,11 @@ fn path() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join("yaiol").join(folder).join("settings.json"))
 }
 
+/// The app's own folder in the user's app data.
+pub fn app_dir() -> Option<PathBuf> {
+    path()?.parent().map(Path::to_path_buf)
+}
+
 /// The folder the log file lives in, beside the settings.
 pub fn log_dir() -> Option<PathBuf> {
     Some(path()?.parent()?.join("logs"))
@@ -441,6 +548,14 @@ fn load_from(path: &Path) -> Settings {
         settings.take_over_sound_settings(&text);
     }
     settings.repaired()
+}
+
+/// The settings a settings file holds, brought up to date; `None` when it is not one (an import then changes nothing).
+pub fn from_text(text: &str) -> Option<Settings> {
+    serde_json::from_str::<serde_json::Value>(text).ok().filter(serde_json::Value::is_object)?;
+    let mut settings = serde_json::from_str::<Settings>(text).ok()?;
+    settings.take_over_sound_settings(text);
+    Some(settings.repaired())
 }
 
 fn save_to(path: &Path, settings: &Settings) {
@@ -496,6 +611,37 @@ mod tests {
         let before = again.audio_effects.len();
         again.take_over_sound_settings(&saved);
         assert_eq!(again.audio_effects.len(), before);
+    }
+
+    #[test]
+    fn a_template_sets_the_panel_and_shows_until_a_choice_changes() {
+        let mut s = Settings::default();
+        s.overwrite = Overwrite::Rename;
+        s.size_id = s.sizes[0].id.clone();
+        let t = s.template_from_panel("Mine");
+        s.templates.push(t.clone());
+        s.overwrite = Overwrite::Skip;
+        s.size_id = ORIGINAL_ID.to_owned();
+        assert!(s.matching_template().is_none());
+        assert!(s.apply_template(&t.id));
+        assert_eq!((s.size_id.clone(), s.overwrite), (t.size_id.clone(), Overwrite::Rename));
+        assert_eq!(s.matching_template().map(|m| m.id.clone()), Some(t.id));
+        assert!(!s.apply_template("gone"));
+    }
+
+    #[test]
+    fn a_template_naming_deleted_entries_is_repaired() {
+        let mut s = Settings::default();
+        let mut t = s.template_from_panel("Mine");
+        for id in [&mut t.preset_id, &mut t.size_id, &mut t.audio_id, &mut t.metadata_id, &mut t.effects_id, &mut t.audio_effects_id, &mut t.destination_id] {
+            *id = "gone".to_owned();
+        }
+        s.templates.push(t);
+        let s = s.repaired();
+        let t = &s.templates[0];
+        assert_eq!((&t.preset_id, &t.metadata_id), (&s.presets[0].id, &s.metadata[0].id));
+        assert_eq!((t.size_id.as_str(), t.audio_id.as_str(), t.destination_id.as_str()), (ORIGINAL_ID, audio::ORIGINAL_ID, SOURCE_ID));
+        assert_eq!((t.effects_id.as_str(), t.audio_effects_id.as_str()), (effects::NONE_ID, effects::NONE_ID));
     }
 
     #[test]

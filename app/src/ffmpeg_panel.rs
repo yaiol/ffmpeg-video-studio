@@ -190,7 +190,7 @@ pub fn FfmpegSetting(settings: Signal<Settings>, lang: String) -> Element {
     let offer = matches!(latest, LatestState::Known(_)) && !up_to_date;
 
     rsx! {
-        div { class: "uis-fld-labelled divider",
+        div { class: "uis-fld-labelled spaced",
             label { class: "uis-fld-labelled-label", "{label}" }
             span {
                 "{installed_line}"

@@ -42,7 +42,7 @@ pub fn EffectsFavourites(lang: String) -> Element {
 
     let Some(cat) = effects::catalog() else {
         return rsx! {
-            div { class: "uis-fld-labelled divider",
+            div { class: "uis-fld-labelled spaced",
                 label { class: "uis-fld-labelled-label", {t("lblFxFavourites")} }
                 p { class: "uis-hnt", {t("msgFxNoCatalogue")} }
             }
@@ -66,7 +66,7 @@ pub fn EffectsFavourites(lang: String) -> Element {
     let (tip_locked, search) = (t("tipFxLocked"), t("phFxFavouritesSearch"));
 
     rsx! {
-        div { class: "uis-fld-labelled divider",
+        div { class: "uis-fld-labelled spaced",
             label { class: "uis-fld-labelled-label", {t("lblFxFavourites")} }
             p { class: "uis-hnt", {t("msgFxFavouritesHint")} }
             div { class: "fav-bar",
@@ -96,7 +96,7 @@ pub fn EffectsFavourites(lang: String) -> Element {
                 p { class: "uis-hnt", {t("msgFxFavouritesFailed").replace("{reason}", &reason)} }
             }
             for (id, heading, rows) in groups {
-                div { class: "fav-group", key: "{id}",
+                div { class: "fav-group uis-stg-wide", key: "{id}",
                     div { class: "fav-head", "{heading}" }
                     for (key, title, what) in rows {
                         {

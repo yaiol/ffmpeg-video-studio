@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.5 — 2026-12-26
+
+- Templates: save the Batch panel's choices under a name and set them all at once from a drop-down at the top of the panel; a new Templates tab in Settings manages them
+- Settings > General exports the settings and the effect favourites to a file and imports them back; what was there is kept in the app's data folder, and another app's file is refused
+- The app reopens on Work or Batch, whichever was left, unless a file is given at launch
+- Stop takes the place of Encode while a run is going
+- The Windows installer says when the app is open, instead of ending without replacing it
+- The player's close button is at the right end of the title row
+- The Tags icon is now a tag
+- The "Show news from yaiol" checkbox and the Log file button are laid out as in the other apps, and the status line is slimmer
+- The repository carries the MIT licence
+
 ## 2.0.4 — 2026-11-22
 
 - The Windows installer asks whether to install for everyone on the computer or only for you. "Only for me" needs no administrator prompt, and an update keeps the mode and folder of the install already there

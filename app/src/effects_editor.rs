@@ -5,20 +5,20 @@
 //!
 //! ⚠ SOURCE OF TRUTH: the shared ffmpeg-effects folder (`rust/app`). A copy in an app is never edited there.
 //! It needs, from the app: `crate::settings::Settings` (`effects_list`, `effects_list_mut`, `effects_choice`, `effects_choice_mut` - each told whether the
-//! list is the SOUND one: an app with one list ignores it -, `lang`, `repaired()`), `crate::i18n`, `crate::manager::reorder`,
+//! list is the SOUND one: an app with one list ignores it -, `lang`, `repaired()`), `crate::i18n`,
 //! `crate::effects_form`, the catalog's `UisComboItem` / `UisCboStandard` / `UisPopover`, and `engine::effects` (`catalog`, `Item`, `EffectsEntry`, `WORKS`).
 
+use crate::catalog::{UisLvwEditor, UisLvwRow, uis_lvw_move};
 use crate::{
     catalog::{UisCboCategory, UisCboFilter, UisComboItem},
     effects_form::{BrowseRequest, CatalogRef, EffectForm, FormText, Named},
     i18n,
-    manager::reorder,
     settings::Settings,
 };
 use dioxus::{html::input_data::MouseButton, prelude::*};
 use dioxus_free_icons::{
     Icon,
-    icons::ld_icons::{LdChevronDown, LdChevronRight, LdChevronsDownUp, LdChevronsUpDown, LdCopy, LdGripVertical, LdListFilter, LdPlus, LdTrash2},
+    icons::ld_icons::{LdChevronDown, LdChevronRight, LdChevronsDownUp, LdChevronsUpDown, LdGripVertical, LdListFilter, LdTrash2},
 };
 use engine::{
     effects::{self, EffectsEntry, Item},
@@ -300,7 +300,6 @@ fn EffectItem(settings: Signal<Settings>, sound: bool, id: String, lang: String,
 #[component]
 pub fn EffectsEditor(settings: Signal<Settings>, #[props(default)] sound: bool) -> Element {
     let mut selected = use_signal(|| settings.read().effects_choice(sound).to_owned());
-    let mut dragging = use_signal(|| Option::<String>::None);
     let mut query = use_signal(String::new);
     let mut category = use_signal(String::new);
     // which cards are open, by position (a card past the end counts as open), and the card being dragged
@@ -327,98 +326,44 @@ pub fn EffectsEditor(settings: Signal<Settings>, #[props(default)] sound: bool) 
     let id_for_add = cur_id.clone();
 
     rsx! {
-        div { class: "manager",
-            div { class: "manager-list uis-lvw-reorder",
-                div { class: "manager-actions",
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_new}",
-                        "aria-label": "{s_new}",
-                        onclick: move |_| {
-                            let e = EffectsEntry::new(&s_new);
-                            selected.set(e.id.clone());
-                            settings.write().effects_list_mut(sound).push(e);
-                        },
-                        Icon { width: 14, height: 14, icon: LdPlus }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_dup}",
-                        "aria-label": "{s_dup}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            let src = settings.read().effects_list(sound).iter().find(|e| e.id == id_for_dup).cloned();
-                            if let Some(mut e) = src {
-                                e.id = engine::preset::new_id();
-                                e.name = format!("{} 2", e.name);
-                                selected.set(e.id.clone());
-                                settings.write().effects_list_mut(sound).push(e);
-                            }
-                        },
-                        Icon { width: 14, height: 14, icon: LdCopy }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_del}",
-                        "aria-label": "{s_del}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            settings.write().effects_list_mut(sound).retain(|e| e.id != id_for_del);
-                            let fixed = settings.read().clone().repaired();
-                            selected.set(fixed.effects_list(sound).first().map(|e| e.id.clone()).unwrap_or_default());
-                            settings.set(fixed);
-                        },
-                        Icon { width: 14, height: 14, icon: LdTrash2 }
-                    }
+        UisLvwEditor {
+            items: entries.iter().map(|e| UisLvwRow { key: e.id.clone(), name: e.name.clone(), sub: None, badge: None, fixed: false }).collect::<Vec<_>>(),
+            selected: cur_id.clone(),
+            new_label: s_new.clone(),
+            duplicate_label: s_dup,
+            delete_label: s_del,
+            hint: s_reorder,
+            can_duplicate: current.is_some(),
+            can_delete: current.is_some(),
+            on_select: move |id: String| {
+                selected.set(id.clone());
+                open.set(Vec::new());
+                *settings.write().effects_choice_mut(sound) = id.clone();
+            },
+            on_move: move |(from, over): (String, String)| uis_lvw_move(settings.write().effects_list_mut(sound), |e| e.id.as_str(), &from, &over),
+            on_new: move |_| {
+                let e = EffectsEntry::new(&s_new);
+                selected.set(e.id.clone());
+                settings.write().effects_list_mut(sound).push(e);
+            },
+            on_duplicate: move |_| {
+                let src = settings.read().effects_list(sound).iter().find(|e| e.id == id_for_dup).cloned();
+                if let Some(mut e) = src {
+                    e.id = engine::preset::new_id();
+                    e.name = format!("{} 2", e.name);
+                    selected.set(e.id.clone());
+                    settings.write().effects_list_mut(sound).push(e);
                 }
-                div { class: "uis-lvw-scroll",
-                    for e in entries.iter() {
-                        {
-                            let id = e.id.clone();
-                            let id_down = e.id.clone();
-                            let id_over = e.id.clone();
-                            let active = e.id == cur_id;
-                            let moving = dragging().as_deref() == Some(e.id.as_str());
-                            rsx! {
-                                button {
-                                    key: "{e.id}",
-                                    class: match (active, moving) {
-                                        (_, true) => "uis-lvw-item reordering",
-                                        (true, _) => "uis-lvw-item active",
-                                        _ => "uis-lvw-item",
-                                    },
-                                    onpointerdown: move |ev| {
-                                        if ev.trigger_button() == Some(MouseButton::Primary) {
-                                            dragging.set(Some(id_down.clone()));
-                                        }
-                                    },
-                                    onpointerenter: move |ev| {
-                                        let Some(from) = dragging() else { return };
-                                        if !ev.held_buttons().contains(MouseButton::Primary) {
-                                            dragging.set(None);
-                                            return;
-                                        }
-                                        reorder(settings.write().effects_list_mut(sound), |e| e.id.as_str(), &from, &id_over);
-                                    },
-                                    onpointerup: move |_| dragging.set(None),
-                                    onclick: move |_| {
-                                        selected.set(id.clone());
-                                        open.set(Vec::new());
-                                        *settings.write().effects_choice_mut(sound) = id.clone();
-                                    },
-                                    div { class: "uis-lvw-item-body",
-                                        div { class: "uis-lvw-item-name", "{e.name}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                p { class: "uis-hnt", "{s_reorder}" }
-            }
+            },
+            on_delete: move |_| {
+                settings.write().effects_list_mut(sound).retain(|e| e.id != id_for_del);
+                let fixed = settings.read().clone().repaired();
+                selected.set(fixed.effects_list(sound).first().map(|e| e.id.clone()).unwrap_or_default());
+                settings.set(fixed);
+            },
             // The key makes the fields remount when another entry is selected.
             div {
-                class: if drag().is_some() { "manager-form fx-dragging" } else { "manager-form" },
+                class: if drag().is_some() { "uis-lvw-edit-form fx-dragging" } else { "uis-lvw-edit-form" },
                 key: "{cur_id}",
                 onpointerup: move |_| drag.set(None),
                 onpointerleave: move |_| drag.set(None),

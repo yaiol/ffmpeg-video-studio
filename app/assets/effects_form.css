@@ -26,7 +26,7 @@ pre.cmd{margin:0;padding:7px 9px;min-width:0;background:var(--uis-bg-row);border
 .effect-form.compact .uis-fld-labelled-ctl .fx-reset{margin-left:0}
 .effect-form.compact .flags{gap:2px 10px}
 .fav-bar{display:flex;gap:8px;align-items:center;margin:6px 0 10px}
-.fav-bar .uis-txt{flex:1;min-width:0}
+.fav-bar .uis-txt{flex:1;min-width:0;max-width:420px}
 .fav-group{margin-bottom:8px}
 .fav-head{font-weight:600;font-size:12px;color:var(--uis-text-mute);padding:6px 0 2px}
 .fav-row{display:grid;grid-template-columns:16px 18em minmax(0,1fr);gap:8px;align-items:start;padding:3px 0;cursor:pointer}

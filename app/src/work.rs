@@ -27,7 +27,7 @@ use crate::player::{Player, PlayerPane, Track};
 use dioxus::prelude::*;
 use dioxus_free_icons::{
     Icon,
-    icons::ld_icons::{LdEraser, LdFilePlus, LdFolder, LdFolderSearch, LdPause, LdPlay, LdScaling, LdVideo, LdSquare, LdVolume2, LdX},
+    icons::ld_icons::{LdTag, LdFilePlus, LdFolder, LdFolderSearch, LdPause, LdPlay, LdScaling, LdVideo, LdSquare, LdVolume2, LdX},
 };
 use engine::{effects::EffectsEntry, JobSpec, JobStatus, Overwrite, Trim, download::DownloadState};
 use std::{
@@ -844,7 +844,7 @@ pub fn Work(
                                     anchor.set(Some(id));
                                 }
                             },
-                            div { class: "uis-lvw-item-icon converter-cover-box",
+                            div { class: "uis-lvw-item-icon uis-lvw-item-cover square",
                                 RowThumb { path: item.path.clone() }
                             }
                             div { class: "uis-lvw-item-body",
@@ -1007,7 +1007,7 @@ pub fn Work(
                     title: "{s_main_edit_metadata}",
                     "aria-label": "{s_main_edit_metadata}",
                     onclick: move |_| on_manage.call(manager::METADATA.to_owned()),
-                    Icon { width: 14, height: 14, icon: LdEraser }
+                    Icon { width: 14, height: 14, icon: LdTag }
                 }
             }
             div { class: "work-fx",
@@ -1109,33 +1109,33 @@ pub fn Work(
             // ⚠ the panel writes through. Selecting a file loads its choices into the panel; changing anything in the panel changes
             // the selected files at once (`sync_panel`), so there is no Apply and what the panel shows is what Convert runs.
             div { class: "converter-panel-run uis-cmp-run",
-                div { class: "uis-barh-grp",
-                    select {
-                        class: "uis-ddn-std",
-                        title: "{s_main_parallel}",
-                        "aria-label": "{s_main_parallel}",
-                        value: "{parallel}",
-                        onchange: move |e| {
-                            if let Ok(n) = e.value().parse::<u32>() {
-                                settings.write().work.parallel = n.clamp(1, crate::settings::max_parallel());
-                            }
-                        },
-                        for n in 1..=crate::settings::max_parallel() {
-                            option { key: "{n}", value: "{n}", selected: n == parallel, "{n}" }
+                select {
+                    class: "uis-ddn-std digit",
+                    title: "{s_main_parallel}",
+                    "aria-label": "{s_main_parallel}",
+                    value: "{parallel}",
+                    onchange: move |e| {
+                        if let Ok(n) = e.value().parse::<u32>() {
+                            settings.write().work.parallel = n.clamp(1, crate::settings::max_parallel());
                         }
+                    },
+                    for n in 1..=crate::settings::max_parallel() {
+                        option { key: "{n}", value: "{n}", selected: n == parallel, "{n}" }
                     }
-                    if busy {
-                        button {
-                            class: "uis-btn ico",
-                            title: "{s_main_stop}",
-                            "aria-label": "{s_main_stop}",
-                            onclick: stop,
-                            Icon { width: 14, height: 14, icon: LdSquare }
-                        }
+                }
+                // Stop takes Encode's place during a run, when Encode could not be pressed anyway.
+                if busy {
+                    button {
+                        class: "uis-btn ico",
+                        title: "{s_main_stop}",
+                        "aria-label": "{s_main_stop}",
+                        onclick: stop,
+                        Icon { width: 14, height: 14, icon: LdSquare }
                     }
+                } else {
                     button {
                         class: "uis-btn primary",
-                        disabled: ffmpeg_missing || !have_items || busy || trim_invalid,
+                        disabled: ffmpeg_missing || !have_items || trim_invalid,
                         onclick: convert,
                         "{s_main_encode}"
                     }
@@ -1144,7 +1144,7 @@ pub fn Work(
         }
         }
         }
-        div { class: "uis-barh-footer",
+        div { class: "uis-bar-status",
             span { class: "converter-status", "{status_text}" }
         }
     }

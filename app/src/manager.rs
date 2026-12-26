@@ -4,14 +4,19 @@
 //! ⚠ NO HARDCODED UI STRINGS. Container and codec names are proper nouns and stay literal;
 //! everything else goes through the t() lookup with a literal key at the call site.
 
-use crate::{catalog::UisNum, i18n, settings::Settings};
-use dioxus::{html::input_data::MouseButton, prelude::*};
+use crate::catalog::{UisLvwEditor, UisLvwRow, uis_lvw_move};
+use crate::{
+    catalog::UisNum,
+    i18n,
+    settings::{Settings, Template},
+};
+use dioxus::prelude::*;
 use dioxus_free_icons::{
     Icon,
-    icons::ld_icons::{LdCopy, LdFolderOpen, LdPlus, LdTrash2},
+    icons::ld_icons::{LdFolderOpen},
 };
 use engine::{
-    AudioEntry, Destination, MetadataCleanup, Preset, Size,
+    AudioEntry, Destination, MetadataCleanup, Overwrite, Preset, Size,
     audio::Audio,
     metadata::Mode,
     preset::{Container, PresetEncoder, ProResProfile, RateMode, Speed, Tune, VideoCodec},
@@ -27,6 +32,7 @@ pub const AUDIO_EFFECTS: &str = "audio-effects";
 pub const FFMPEG: &str = "ffmpeg";
 pub const METADATA: &str = "metadata";
 pub const NOTIFICATIONS: &str = "notifications";
+pub const TEMPLATES: &str = "templates";
 
 fn container_label(c: Container) -> &'static str {
     match c {
@@ -111,19 +117,6 @@ fn profile_label(p: ProResProfile) -> &'static str {
     }
 }
 
-/// Put the dragged entry into the slot of the one it was dragged over. The order of the saved list IS
-/// the order everywhere (this list and the window's drop-down), so this is the whole feature.
-pub(crate) fn reorder<T>(items: &mut Vec<T>, id_of: impl Fn(&T) -> &str, dragged: &str, target: &str) {
-    let from = items.iter().position(|x| id_of(x) == dragged);
-    let to = items.iter().position(|x| id_of(x) == target);
-    if let (Some(from), Some(to)) = (from, to) {
-        if from != to {
-            let item = items.remove(from);
-            items.insert(to, item);
-        }
-    }
-}
-
 /// Apply `edit` to the preset with this id and re-normalize it, so no field can be left holding a
 /// value the new container does not accept.
 fn edit_preset(mut settings: Signal<Settings>, id: &str, edit: impl FnOnce(&mut Preset)) {
@@ -155,7 +148,7 @@ fn LclFldNum(
     rsx! {
         div { class: "uis-fld-labelled",
             label { class: "uis-fld-labelled-label", "{label}" }
-            div { class: "manager-row",
+            div { class: "uis-lvw-edit-row",
                 UisNum {
                     value: Some(f64::from(value)),
                     min: Some(f64::from(min)),
@@ -179,7 +172,6 @@ fn LclFldNum(
 #[component]
 pub fn PresetEditor(settings: Signal<Settings>) -> Element {
     let mut selected = use_signal(|| settings.read().preset_id.clone());
-    let mut dragging = use_signal(|| Option::<String>::None);
 
     let lang = settings.read().lang.clone();
     let t = |key: &str| i18n::t(&lang, key);
@@ -264,95 +256,40 @@ pub fn PresetEditor(settings: Signal<Settings>) -> Element {
     let id_for_del = cur_id.clone();
 
     rsx! {
-        div { class: "manager",
-            div { class: "manager-list uis-lvw-reorder",
-                div { class: "manager-actions",
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_new}",
-                        "aria-label": "{s_new}",
-                        onclick: move |_| {
-                            let p = Preset::new(&s_new);
-                            selected.set(p.id.clone());
-                            settings.write().presets.push(p);
-                        },
-                        Icon { width: 14, height: 14, icon: LdPlus }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_dup}",
-                        "aria-label": "{s_dup}",
-                        onclick: move |_| {
-                            let src = settings.read().presets.iter().find(|p| p.id == id_for_dup).cloned();
-                            if let Some(mut p) = src {
-                                p.id = engine::preset::new_id();
-                                p.name = format!("{} 2", p.name);
-                                selected.set(p.id.clone());
-                                settings.write().presets.push(p);
-                            }
-                        },
-                        Icon { width: 14, height: 14, icon: LdCopy }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_del}",
-                        "aria-label": "{s_del}",
-                        disabled: !can_delete,
-                        onclick: move |_| {
-                            settings.write().presets.retain(|p| p.id != id_for_del);
-                            let fixed = settings.read().clone().repaired();
-                            selected.set(fixed.presets[0].id.clone());
-                            settings.set(fixed);
-                        },
-                        Icon { width: 14, height: 14, icon: LdTrash2 }
-                    }
+        UisLvwEditor {
+            items: presets.iter().map(|p| UisLvwRow { key: p.id.clone(), name: p.name.clone(), sub: None, badge: Some(container_label(p.container).to_string()), fixed: false }).collect::<Vec<_>>(),
+            selected: cur_id.clone(),
+            new_label: s_new.clone(),
+            duplicate_label: s_dup,
+            delete_label: s_del,
+            hint: s_reorder,
+            can_delete,
+            on_select: move |id: String| {
+                selected.set(id.clone());
+                settings.write().preset_id = id.clone();
+            },
+            on_move: move |(from, over): (String, String)| uis_lvw_move(&mut settings.write().presets, |p| p.id.as_str(), &from, &over),
+            on_new: move |_| {
+                let p = Preset::new(&s_new);
+                selected.set(p.id.clone());
+                settings.write().presets.push(p);
+            },
+            on_duplicate: move |_| {
+                let src = settings.read().presets.iter().find(|p| p.id == id_for_dup).cloned();
+                if let Some(mut p) = src {
+                    p.id = engine::preset::new_id();
+                    p.name = format!("{} 2", p.name);
+                    selected.set(p.id.clone());
+                    settings.write().presets.push(p);
                 }
-                div { class: "uis-lvw-scroll",
-                    for p in presets.iter() {
-                        {
-                            let id = p.id.clone();
-                            let id_down = p.id.clone();
-                            let id_over = p.id.clone();
-                            let active = p.id == cur_id;
-                            let moving = dragging().as_deref() == Some(p.id.as_str());
-                            rsx! {
-                                button {
-                                    key: "{p.id}",
-                                    class: match (active, moving) {
-                                        (_, true) => "uis-lvw-item reordering",
-                                        (true, _) => "uis-lvw-item active",
-                                        _ => "uis-lvw-item",
-                                    },
-                                    onpointerdown: move |e| {
-                                        if e.trigger_button() == Some(MouseButton::Primary) {
-                                            dragging.set(Some(id_down.clone()));
-                                        }
-                                    },
-                                    onpointerenter: move |e| {
-                                        let Some(from) = dragging() else { return };
-                                        if !e.held_buttons().contains(MouseButton::Primary) {
-                                            dragging.set(None);
-                                            return;
-                                        }
-                                        reorder(&mut settings.write().presets, |p| p.id.as_str(), &from, &id_over);
-                                    },
-                                    onpointerup: move |_| dragging.set(None),
-                                    onclick: move |_| {
-                                        selected.set(id.clone());
-                                        settings.write().preset_id = id.clone();
-                                    },
-                                    div { class: "uis-lvw-item-body",
-                                        div { class: "uis-lvw-item-name", "{p.name}" }
-                                    }
-                                    span { class: "uis-lvw-item-badge", "{container_label(p.container)}" }
-                                }
-                            }
-                        }
-                    }
-                }
-                p { class: "uis-hnt", "{s_reorder}" }
-            }
-            div { class: "manager-form",
+            },
+            on_delete: move |_| {
+                settings.write().presets.retain(|p| p.id != id_for_del);
+                let fixed = settings.read().clone().repaired();
+                selected.set(fixed.presets[0].id.clone());
+                settings.set(fixed);
+            },
+            div { class: "uis-lvw-edit-form",
                 div { class: "uis-fld-labelled",
                     label { class: "uis-fld-labelled-label", {t("lblPrsName")} }
                     input {
@@ -601,7 +538,7 @@ fn LclFldNumOptional(
     rsx! {
         div { class: "uis-fld-labelled",
             label { class: "uis-fld-labelled-label", "{label}" }
-            div { class: "manager-row",
+            div { class: "uis-lvw-edit-row",
                 UisNum {
                     value: value.map(f64::from),
                     min: Some(f64::from(min)),
@@ -624,7 +561,6 @@ fn LclFldNumOptional(
 #[component]
 pub fn SizeEditor(settings: Signal<Settings>) -> Element {
     let mut selected = use_signal(|| settings.read().size_id.clone());
-    let mut dragging = use_signal(|| Option::<String>::None);
 
     let lang = settings.read().lang.clone();
     let t = |key: &str| i18n::t(&lang, key);
@@ -645,106 +581,56 @@ pub fn SizeEditor(settings: Signal<Settings>) -> Element {
     let id_for_h = cur_id.clone();
 
     rsx! {
-        div { class: "manager",
-            div { class: "manager-list uis-lvw-reorder",
-                div { class: "manager-actions",
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_new}",
-                        "aria-label": "{s_new}",
-                        onclick: move |_| {
-                            let z = Size::new(&s_new);
-                            selected.set(z.id.clone());
-                            settings.write().sizes.push(z);
-                        },
-                        Icon { width: 14, height: 14, icon: LdPlus }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_dup}",
-                        "aria-label": "{s_dup}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            let src = settings.read().sizes.iter().find(|z| z.id == id_for_dup).cloned();
-                            if let Some(mut z) = src {
-                                z.id = engine::preset::new_id();
-                                z.name = format!("{} 2", z.name);
-                                selected.set(z.id.clone());
-                                settings.write().sizes.push(z);
-                            }
-                        },
-                        Icon { width: 14, height: 14, icon: LdCopy }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_del}",
-                        "aria-label": "{s_del}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            settings.write().sizes.retain(|z| z.id != id_for_del);
-                            let fixed = settings.read().clone().repaired();
-                            selected.set(fixed.sizes.first().map(|z| z.id.clone()).unwrap_or_default());
-                            settings.set(fixed);
-                        },
-                        Icon { width: 14, height: 14, icon: LdTrash2 }
-                    }
+        UisLvwEditor {
+            items: sizes
+                .iter()
+                .map(|z| {
+                    // A height alone is the usual case and reads as the video world writes it: 1080p. Both sides
+                    // are "width x height"; a width alone is said in words (nothing else could be unambiguous).
+                    let limit = match (z.max_width, z.max_height) {
+                        (Some(w), Some(h)) => format!("{w} x {h}"),
+                        (Some(w), None) => t("lblSizeChipWide").replace("{w}", &w.to_string()),
+                        (None, Some(h)) => format!("{h}p"),
+                        (None, None) => String::new(),
+                    };
+                    UisLvwRow { key: z.id.clone(), name: z.name.clone(), sub: None, badge: Some(limit), fixed: false }
+                })
+                .collect::<Vec<_>>(),
+            selected: cur_id.clone(),
+            new_label: s_new.clone(),
+            duplicate_label: s_dup,
+            delete_label: s_del,
+            hint: s_reorder,
+            can_duplicate: current.is_some(),
+            can_delete: current.is_some(),
+            on_select: move |id: String| {
+                selected.set(id.clone());
+                settings.write().size_id = id.clone();
+            },
+            on_move: move |(from, over): (String, String)| uis_lvw_move(&mut settings.write().sizes, |z| z.id.as_str(), &from, &over),
+            on_new: move |_| {
+                let z = Size::new(&s_new);
+                selected.set(z.id.clone());
+                settings.write().sizes.push(z);
+            },
+            on_duplicate: move |_| {
+                let src = settings.read().sizes.iter().find(|z| z.id == id_for_dup).cloned();
+                if let Some(mut z) = src {
+                    z.id = engine::preset::new_id();
+                    z.name = format!("{} 2", z.name);
+                    selected.set(z.id.clone());
+                    settings.write().sizes.push(z);
                 }
-                div { class: "uis-lvw-scroll",
-                    for z in sizes.iter() {
-                        {
-                            let id = z.id.clone();
-                            let id_down = z.id.clone();
-                            let id_over = z.id.clone();
-                            let active = z.id == cur_id;
-                            let moving = dragging().as_deref() == Some(z.id.as_str());
-                            // A height alone is the usual case and reads as the video world writes it: 1080p. Both sides
-                            // are "width x height"; a width alone is said in words (nothing else could be unambiguous).
-                            let limit = match (z.max_width, z.max_height) {
-                                (Some(w), Some(h)) => format!("{w} x {h}"),
-                                (Some(w), None) => t("lblSizeChipWide").replace("{w}", &w.to_string()),
-                                (None, Some(h)) => format!("{h}p"),
-                                (None, None) => String::new(),
-                            };
-                            rsx! {
-                                button {
-                                    key: "{z.id}",
-                                    class: match (active, moving) {
-                                        (_, true) => "uis-lvw-item reordering",
-                                        (true, _) => "uis-lvw-item active",
-                                        _ => "uis-lvw-item",
-                                    },
-                                    onpointerdown: move |e| {
-                                        if e.trigger_button() == Some(MouseButton::Primary) {
-                                            dragging.set(Some(id_down.clone()));
-                                        }
-                                    },
-                                    onpointerenter: move |e| {
-                                        let Some(from) = dragging() else { return };
-                                        if !e.held_buttons().contains(MouseButton::Primary) {
-                                            dragging.set(None);
-                                            return;
-                                        }
-                                        reorder(&mut settings.write().sizes, |z| z.id.as_str(), &from, &id_over);
-                                    },
-                                    onpointerup: move |_| dragging.set(None),
-                                    onclick: move |_| {
-                                        selected.set(id.clone());
-                                        settings.write().size_id = id.clone();
-                                    },
-                                    div { class: "uis-lvw-item-body",
-                                        div { class: "uis-lvw-item-name", "{z.name}" }
-                                    }
-                                    span { class: "uis-lvw-item-badge", "{limit}" }
-                                }
-                            }
-                        }
-                    }
-                }
-                p { class: "uis-hnt", "{s_reorder}" }
-            }
+            },
+            on_delete: move |_| {
+                settings.write().sizes.retain(|z| z.id != id_for_del);
+                let fixed = settings.read().clone().repaired();
+                selected.set(fixed.sizes.first().map(|z| z.id.clone()).unwrap_or_default());
+                settings.set(fixed);
+            },
             // The key makes the fields remount when another size is selected, so they never keep a
             // half-typed draft of the previous one.
-            div { class: "manager-form", key: "{cur_id}",
+            div { class: "uis-lvw-edit-form", key: "{cur_id}",
                 if let Some(cur) = &current {
                     div { class: "uis-fld-labelled",
                         label { class: "uis-fld-labelled-label", {t("lblPrsName")} }
@@ -786,7 +672,6 @@ pub fn SizeEditor(settings: Signal<Settings>) -> Element {
 #[component]
 pub fn AudioEditor(settings: Signal<Settings>) -> Element {
     let mut selected = use_signal(|| settings.read().audio_id.clone());
-    let mut dragging = use_signal(|| Option::<String>::None);
 
     let lang = settings.read().lang.clone();
     let t = |key: &str| i18n::t(&lang, key);
@@ -818,96 +703,42 @@ pub fn AudioEditor(settings: Signal<Settings>) -> Element {
     let id_for_kbps = cur_id.clone();
 
     rsx! {
-        div { class: "manager",
-            div { class: "manager-list uis-lvw-reorder",
-                div { class: "manager-actions",
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_new}",
-                        "aria-label": "{s_new}",
-                        onclick: move |_| {
-                            let a = AudioEntry::new(&s_new);
-                            selected.set(a.id.clone());
-                            settings.write().audios.push(a);
-                        },
-                        Icon { width: 14, height: 14, icon: LdPlus }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_dup}",
-                        "aria-label": "{s_dup}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            let src = settings.read().audios.iter().find(|a| a.id == id_for_dup).cloned();
-                            if let Some(mut a) = src {
-                                a.id = engine::preset::new_id();
-                                a.name = format!("{} 2", a.name);
-                                selected.set(a.id.clone());
-                                settings.write().audios.push(a);
-                            }
-                        },
-                        Icon { width: 14, height: 14, icon: LdCopy }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_del}",
-                        "aria-label": "{s_del}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            settings.write().audios.retain(|a| a.id != id_for_del);
-                            let fixed = settings.read().clone().repaired();
-                            selected.set(fixed.audios.first().map(|a| a.id.clone()).unwrap_or_default());
-                            settings.set(fixed);
-                        },
-                        Icon { width: 14, height: 14, icon: LdTrash2 }
-                    }
+        UisLvwEditor {
+            items: entries.iter().map(|a| UisLvwRow { key: a.id.clone(), name: a.name.clone(), sub: None, badge: None, fixed: false }).collect::<Vec<_>>(),
+            selected: cur_id.clone(),
+            new_label: s_new.clone(),
+            duplicate_label: s_dup,
+            delete_label: s_del,
+            hint: s_reorder,
+            can_duplicate: current.is_some(),
+            can_delete: current.is_some(),
+            on_select: move |id: String| {
+                selected.set(id.clone());
+                settings.write().audio_id = id.clone();
+            },
+            on_move: move |(from, over): (String, String)| uis_lvw_move(&mut settings.write().audios, |a| a.id.as_str(), &from, &over),
+            on_new: move |_| {
+                let a = AudioEntry::new(&s_new);
+                selected.set(a.id.clone());
+                settings.write().audios.push(a);
+            },
+            on_duplicate: move |_| {
+                let src = settings.read().audios.iter().find(|a| a.id == id_for_dup).cloned();
+                if let Some(mut a) = src {
+                    a.id = engine::preset::new_id();
+                    a.name = format!("{} 2", a.name);
+                    selected.set(a.id.clone());
+                    settings.write().audios.push(a);
                 }
-                div { class: "uis-lvw-scroll",
-                    for a in entries.iter() {
-                        {
-                            let id = a.id.clone();
-                            let id_down = a.id.clone();
-                            let id_over = a.id.clone();
-                            let active = a.id == cur_id;
-                            let moving = dragging().as_deref() == Some(a.id.as_str());
-                            rsx! {
-                                button {
-                                    key: "{a.id}",
-                                    class: match (active, moving) {
-                                        (_, true) => "uis-lvw-item reordering",
-                                        (true, _) => "uis-lvw-item active",
-                                        _ => "uis-lvw-item",
-                                    },
-                                    onpointerdown: move |e| {
-                                        if e.trigger_button() == Some(MouseButton::Primary) {
-                                            dragging.set(Some(id_down.clone()));
-                                        }
-                                    },
-                                    onpointerenter: move |e| {
-                                        let Some(from) = dragging() else { return };
-                                        if !e.held_buttons().contains(MouseButton::Primary) {
-                                            dragging.set(None);
-                                            return;
-                                        }
-                                        reorder(&mut settings.write().audios, |a| a.id.as_str(), &from, &id_over);
-                                    },
-                                    onpointerup: move |_| dragging.set(None),
-                                    onclick: move |_| {
-                                        selected.set(id.clone());
-                                        settings.write().audio_id = id.clone();
-                                    },
-                                    div { class: "uis-lvw-item-body",
-                                        div { class: "uis-lvw-item-name", "{a.name}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                p { class: "uis-hnt", "{s_reorder}" }
-            }
+            },
+            on_delete: move |_| {
+                settings.write().audios.retain(|a| a.id != id_for_del);
+                let fixed = settings.read().clone().repaired();
+                selected.set(fixed.audios.first().map(|a| a.id.clone()).unwrap_or_default());
+                settings.set(fixed);
+            },
             // The key makes the fields remount when another entry is selected.
-            div { class: "manager-form", key: "{cur_id}",
+            div { class: "uis-lvw-edit-form", key: "{cur_id}",
                 if let Some(cur) = &current {
                     div { class: "uis-fld-labelled",
                         label { class: "uis-fld-labelled-label", {t("lblPrsName")} }
@@ -1119,7 +950,6 @@ pub fn MetadataEditor(settings: Signal<Settings>) -> Element {
     let cur_id = current.as_ref().map(|m| m.id.clone()).unwrap_or_default();
     // In the saved order, which the user changes by dragging.
     let listed = entries.clone();
-    let mut dragging = use_signal(|| Option::<String>::None);
     let s_reorder = t("msgMngReorderHint");
 
     let s_new = t("btnMngNew");
@@ -1134,98 +964,44 @@ pub fn MetadataEditor(settings: Signal<Settings>) -> Element {
     let (id_name, id_mode, id_chapters, id_dup, id_del) = (cur_id.clone(), cur_id.clone(), cur_id.clone(), cur_id.clone(), cur_id.clone());
 
     rsx! {
-        div { class: "manager",
-            div { class: "manager-list uis-lvw-reorder",
-                div { class: "manager-actions",
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_new}",
-                        "aria-label": "{s_new}",
-                        onclick: move |_| {
-                            let m = MetadataCleanup::new(&s_new);
-                            selected.set(m.id.clone());
-                            let mut s = settings.write();
-                            s.metadata_id = m.id.clone();
-                            s.metadata.push(m);
-                        },
-                        Icon { width: 14, height: 14, icon: LdPlus }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_dup}",
-                        "aria-label": "{s_dup}",
-                        onclick: move |_| {
-                            let src = settings.read().metadata.iter().find(|m| m.id == id_dup).cloned();
-                            if let Some(mut m) = src {
-                                m.id = engine::preset::new_id();
-                                m.name = format!("{} 2", m.name);
-                                selected.set(m.id.clone());
-                                let mut s = settings.write();
-                                s.metadata_id = m.id.clone();
-                                s.metadata.push(m);
-                            }
-                        },
-                        Icon { width: 14, height: 14, icon: LdCopy }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_del}",
-                        "aria-label": "{s_del}",
-                        disabled: !can_delete,
-                        onclick: move |_| {
-                            settings.write().metadata.retain(|m| m.id != id_del);
-                            let fixed = settings.read().clone().repaired();
-                            selected.set(fixed.metadata_id.clone());
-                            settings.set(fixed);
-                        },
-                        Icon { width: 14, height: 14, icon: LdTrash2 }
-                    }
+        UisLvwEditor {
+            items: listed.iter().map(|m| UisLvwRow { key: m.id.clone(), name: m.name.clone(), sub: None, badge: None, fixed: false }).collect::<Vec<_>>(),
+            selected: cur_id.clone(),
+            new_label: s_new.clone(),
+            duplicate_label: s_dup,
+            delete_label: s_del,
+            hint: s_reorder,
+            can_delete,
+            on_select: move |id: String| {
+                selected.set(id.clone());
+                settings.write().metadata_id = id.clone();
+            },
+            on_move: move |(from, over): (String, String)| uis_lvw_move(&mut settings.write().metadata, |m| m.id.as_str(), &from, &over),
+            on_new: move |_| {
+                let m = MetadataCleanup::new(&s_new);
+                selected.set(m.id.clone());
+                let mut s = settings.write();
+                s.metadata_id = m.id.clone();
+                s.metadata.push(m);
+            },
+            on_duplicate: move |_| {
+                let src = settings.read().metadata.iter().find(|m| m.id == id_dup).cloned();
+                if let Some(mut m) = src {
+                    m.id = engine::preset::new_id();
+                    m.name = format!("{} 2", m.name);
+                    selected.set(m.id.clone());
+                    let mut s = settings.write();
+                    s.metadata_id = m.id.clone();
+                    s.metadata.push(m);
                 }
-                div { class: "uis-lvw-scroll",
-                    for m in listed.iter() {
-                        {
-                            let id = m.id.clone();
-                            let id_down = m.id.clone();
-                            let id_over = m.id.clone();
-                            let active = m.id == cur_id;
-                            let moving = dragging().as_deref() == Some(m.id.as_str());
-                            rsx! {
-                                button {
-                                    key: "{m.id}",
-                                    class: match (active, moving) {
-                                        (_, true) => "uis-lvw-item reordering",
-                                        (true, _) => "uis-lvw-item active",
-                                        _ => "uis-lvw-item",
-                                    },
-                                    onpointerdown: move |e| {
-                                        if e.trigger_button() == Some(MouseButton::Primary) {
-                                            dragging.set(Some(id_down.clone()));
-                                        }
-                                    },
-                                    onpointerenter: move |e| {
-                                        let Some(from) = dragging() else { return };
-                                        if !e.held_buttons().contains(MouseButton::Primary) {
-                                            dragging.set(None);
-                                            return;
-                                        }
-                                        reorder(&mut settings.write().metadata, |m| m.id.as_str(), &from, &id_over);
-                                    },
-                                    onpointerup: move |_| dragging.set(None),
-                                    onclick: move |_| {
-                                        selected.set(id.clone());
-                                        settings.write().metadata_id = id.clone();
-                                    },
-                                    div { class: "uis-lvw-item-body",
-                                        div { class: "uis-lvw-item-name", "{m.name}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                p { class: "uis-hnt", "{s_reorder}" }
-            }
-            div { class: "manager-form",
+            },
+            on_delete: move |_| {
+                settings.write().metadata.retain(|m| m.id != id_del);
+                let fixed = settings.read().clone().repaired();
+                selected.set(fixed.metadata_id.clone());
+                settings.set(fixed);
+            },
+            div { class: "uis-lvw-edit-form",
                 if let Some(m) = current {
                   Fragment { key: "{cur_id}",
                     div { class: "uis-fld-labelled",
@@ -1286,7 +1062,6 @@ fn edit_destination(mut settings: Signal<Settings>, id: &str, edit: impl FnOnce(
 #[component]
 pub fn DestinationEditor(settings: Signal<Settings>) -> Element {
     let mut selected = use_signal(|| settings.read().destination_id.clone());
-    let mut dragging = use_signal(|| Option::<String>::None);
 
     let lang = settings.read().lang.clone();
     let t = |key: &str| i18n::t(&lang, key);
@@ -1308,97 +1083,42 @@ pub fn DestinationEditor(settings: Signal<Settings>) -> Element {
     let id_for_browse = cur_id.clone();
 
     rsx! {
-        div { class: "manager",
-            div { class: "manager-list uis-lvw-reorder",
-                div { class: "manager-actions",
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_new}",
-                        "aria-label": "{s_new}",
-                        onclick: move |_| {
-                            let d = Destination::new(&s_new);
-                            selected.set(d.id.clone());
-                            settings.write().destinations.push(d);
-                        },
-                        Icon { width: 14, height: 14, icon: LdPlus }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_dup}",
-                        "aria-label": "{s_dup}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            let src = settings.read().destinations.iter().find(|d| d.id == id_for_dup).cloned();
-                            if let Some(mut d) = src {
-                                d.id = engine::preset::new_id();
-                                d.name = format!("{} 2", d.name);
-                                selected.set(d.id.clone());
-                                settings.write().destinations.push(d);
-                            }
-                        },
-                        Icon { width: 14, height: 14, icon: LdCopy }
-                    }
-                    button {
-                        class: "uis-btn ico",
-                        title: "{s_del}",
-                        "aria-label": "{s_del}",
-                        disabled: current.is_none(),
-                        onclick: move |_| {
-                            settings.write().destinations.retain(|d| d.id != id_for_del);
-                            let fixed = settings.read().clone().repaired();
-                            selected.set(fixed.destinations.first().map(|d| d.id.clone()).unwrap_or_default());
-                            settings.set(fixed);
-                        },
-                        Icon { width: 14, height: 14, icon: LdTrash2 }
-                    }
+        UisLvwEditor {
+            items: entries.iter().map(|d| UisLvwRow { key: d.id.clone(), name: d.name.clone(), sub: Some(d.folder.clone()), badge: None, fixed: false }).collect::<Vec<_>>(),
+            selected: cur_id.clone(),
+            new_label: s_new.clone(),
+            duplicate_label: s_dup,
+            delete_label: s_del,
+            hint: s_reorder,
+            can_duplicate: current.is_some(),
+            can_delete: current.is_some(),
+            on_select: move |id: String| {
+                selected.set(id.clone());
+                settings.write().destination_id = id.clone();
+            },
+            on_move: move |(from, over): (String, String)| uis_lvw_move(&mut settings.write().destinations, |d| d.id.as_str(), &from, &over),
+            on_new: move |_| {
+                let d = Destination::new(&s_new);
+                selected.set(d.id.clone());
+                settings.write().destinations.push(d);
+            },
+            on_duplicate: move |_| {
+                let src = settings.read().destinations.iter().find(|d| d.id == id_for_dup).cloned();
+                if let Some(mut d) = src {
+                    d.id = engine::preset::new_id();
+                    d.name = format!("{} 2", d.name);
+                    selected.set(d.id.clone());
+                    settings.write().destinations.push(d);
                 }
-                div { class: "uis-lvw-scroll",
-                    for d in entries.iter() {
-                        {
-                            let id = d.id.clone();
-                            let id_down = d.id.clone();
-                            let id_over = d.id.clone();
-                            let active = d.id == cur_id;
-                            let moving = dragging().as_deref() == Some(d.id.as_str());
-                            rsx! {
-                                button {
-                                    key: "{d.id}",
-                                    class: match (active, moving) {
-                                        (_, true) => "uis-lvw-item reordering",
-                                        (true, _) => "uis-lvw-item active",
-                                        _ => "uis-lvw-item",
-                                    },
-                                    onpointerdown: move |e| {
-                                        if e.trigger_button() == Some(MouseButton::Primary) {
-                                            dragging.set(Some(id_down.clone()));
-                                        }
-                                    },
-                                    onpointerenter: move |e| {
-                                        let Some(from) = dragging() else { return };
-                                        if !e.held_buttons().contains(MouseButton::Primary) {
-                                            dragging.set(None);
-                                            return;
-                                        }
-                                        reorder(&mut settings.write().destinations, |d| d.id.as_str(), &from, &id_over);
-                                    },
-                                    onpointerup: move |_| dragging.set(None),
-                                    onclick: move |_| {
-                                        selected.set(id.clone());
-                                        settings.write().destination_id = id.clone();
-                                    },
-                                    div { class: "uis-lvw-item-body",
-                                        div { class: "uis-lvw-item-name", "{d.name}" }
-                                        div { class: "uis-lvw-item-sub", "{d.folder}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                p { class: "uis-hnt", "{s_reorder}" }
-            }
+            },
+            on_delete: move |_| {
+                settings.write().destinations.retain(|d| d.id != id_for_del);
+                let fixed = settings.read().clone().repaired();
+                selected.set(fixed.destinations.first().map(|d| d.id.clone()).unwrap_or_default());
+                settings.set(fixed);
+            },
             // The key makes the fields remount when another destination is selected.
-            div { class: "manager-form", key: "{cur_id}",
+            div { class: "uis-lvw-edit-form", key: "{cur_id}",
                 if let Some(cur) = &current {
                     div { class: "uis-fld-labelled",
                         label { class: "uis-fld-labelled-label", {t("lblPrsName")} }
@@ -1413,7 +1133,7 @@ pub fn DestinationEditor(settings: Signal<Settings>) -> Element {
                     }
                     div { class: "uis-fld-labelled",
                         label { class: "uis-fld-labelled-label", {t("lblDstFolder")} }
-                        div { class: "manager-row",
+                        div { class: "uis-lvw-edit-row",
                             input {
                                 class: "uis-txt",
                                 placeholder: t("lblMainDestSource"),
@@ -1447,6 +1167,205 @@ pub fn DestinationEditor(settings: Signal<Settings>) -> Element {
     }
 }
 
+fn edit_template(mut settings: Signal<Settings>, id: &str, edit: impl FnOnce(&mut Template)) {
+    let mut s = settings.write();
+    if let Some(t) = s.templates.iter_mut().find(|t| t.id == id) {
+        edit(t);
+    }
+}
+
+/// The Templates page of Settings: named sets of the batch panel's choices. A new one starts from what the panel holds.
+/// There may be none.
+#[component]
+pub fn TemplateEditor(settings: Signal<Settings>) -> Element {
+    let mut selected = use_signal(String::new);
+
+    let lang = settings.read().lang.clone();
+    let t = |key: &str| i18n::t(&lang, key);
+
+    let s = settings.read().clone();
+    let current = s.templates.iter().find(|x| x.id == selected()).or(s.templates.first()).map(|x| s.template_resolved(x));
+    let cur_id = current.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+    let has_one = current.is_some();
+
+    let s_new = t("btnMngNew");
+    let s_dup = t("btnMngDuplicate");
+    let s_del = t("btnMngDelete");
+    let s_reorder = t("msgMngReorderHint");
+    let s_name = t("lblTplName");
+    let s_empty = t("msgTplEmpty");
+    let s_preset = t("lblMainVideo");
+    let s_size = t("lblWorkSize");
+    let s_audio = t("lblWorkAudio");
+    let s_tags = t("lblWorkTags");
+    let s_effects = t("lblWorkEffects");
+    let s_effects_audio = t("lblWorkEffectsAudio");
+    let s_destination = t("lblWorkDestination");
+    let s_overwrite = t("lblWorkOverwrite");
+
+    // The same choices, in the same order, as the batch panel offers; the audio depends on the template's preset.
+    let preset = s.preset_by(current.as_ref().map_or("", |c| c.preset_id.as_str()));
+    let preset_options: Vec<(String, String)> = s.presets.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+    let size_options: Vec<(String, String)> = std::iter::once((engine::size::ORIGINAL_ID.to_owned(), t("lblMainSizeOriginal")))
+        .chain(s.sizes.iter().map(|z| (z.id.clone(), z.name.clone())))
+        .collect();
+    let audio_options: Vec<(String, String)> = std::iter::once((engine::audio::ORIGINAL_ID.to_owned(), t("lblMainAudioOriginal")))
+        .chain(s.audios.iter().filter(|a| a.available_for(&preset)).map(|a| (a.id.clone(), a.name.clone())))
+        .collect();
+    let tags_options: Vec<(String, String)> = s.metadata.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
+    let effects_options: Vec<(String, String)> = std::iter::once((engine::effects::NONE_ID.to_owned(), t("lblMainEffectsNone")))
+        .chain(s.effects.iter().map(|e| (e.id.clone(), e.name.clone())))
+        .collect();
+    let effects_audio_options: Vec<(String, String)> = std::iter::once((engine::effects::NONE_ID.to_owned(), t("lblFxNone")))
+        .chain(s.audio_effects.iter().map(|e| (e.id.clone(), e.name.clone())))
+        .collect();
+    let destination_options: Vec<(String, String)> = std::iter::once((engine::destination::SOURCE_ID.to_owned(), t("lblMainDestSource")))
+        .chain(s.destinations.iter().map(|d| (d.id.clone(), d.name.clone())))
+        .collect();
+    let overwrite_options: Vec<(String, String)> = vec![
+        ("skip".to_owned(), t("lblMainOverwriteSkip")),
+        ("overwrite".to_owned(), t("lblMainOverwriteOverwrite")),
+        ("rename".to_owned(), t("lblMainOverwriteRename")),
+    ];
+
+    let id_name = cur_id.clone();
+    let id_preset = cur_id.clone();
+    let id_size = cur_id.clone();
+    let id_audio = cur_id.clone();
+    let id_tags = cur_id.clone();
+    let id_effects = cur_id.clone();
+    let id_effects_audio = cur_id.clone();
+    let id_destination = cur_id.clone();
+    let id_overwrite = cur_id.clone();
+    let id_dup = cur_id.clone();
+    let id_del = cur_id.clone();
+    let new_name = s_new.clone();
+
+    rsx! {
+        UisLvwEditor {
+            items: s.templates.iter().map(|x| UisLvwRow { key: x.id.clone(), name: x.name.clone(), sub: None, badge: None, fixed: false }).collect::<Vec<_>>(),
+            selected: cur_id.clone(),
+            new_label: s_new,
+            duplicate_label: s_dup,
+            delete_label: s_del,
+            hint: s_reorder,
+            can_duplicate: has_one,
+            can_delete: has_one,
+            on_select: move |id: String| selected.set(id),
+            on_move: move |(from, over): (String, String)| uis_lvw_move(&mut settings.write().templates, |x| x.id.as_str(), &from, &over),
+            on_new: move |_| {
+                let c = settings.read().template_from_panel(&new_name);
+                selected.set(c.id.clone());
+                settings.write().templates.push(c);
+            },
+            on_duplicate: move |_| {
+                let src = settings.read().templates.iter().find(|x| x.id == id_dup).cloned();
+                if let Some(mut c) = src {
+                    c.id = engine::preset::new_id();
+                    c.name = format!("{} 2", c.name);
+                    selected.set(c.id.clone());
+                    settings.write().templates.push(c);
+                }
+            },
+            on_delete: move |_| {
+                settings.write().templates.retain(|x| x.id != id_del);
+                selected.set(String::new());
+            },
+            // The key makes the fields remount when another template is selected.
+            div { class: "uis-lvw-edit-form", key: "{cur_id}",
+                if let Some(c) = current {
+                    div { class: "uis-fld-labelled",
+                        label { class: "uis-fld-labelled-label", "{s_name}" }
+                        input {
+                            class: "uis-txt",
+                            value: "{c.name}",
+                            oninput: move |e| {
+                                let v = e.value();
+                                edit_template(settings, &id_name, |x| x.name = v);
+                            },
+                        }
+                    }
+                    LclFldChoice {
+                        label: s_preset,
+                        value: c.preset_id.clone(),
+                        options: preset_options,
+                        on_change: move |v: String| edit_template(settings, &id_preset, |x| x.preset_id = v),
+                    }
+                    LclFldChoice {
+                        label: s_size,
+                        value: c.size_id.clone(),
+                        options: size_options,
+                        on_change: move |v: String| edit_template(settings, &id_size, |x| x.size_id = v),
+                    }
+                    LclFldChoice {
+                        label: s_audio,
+                        value: c.audio_id.clone(),
+                        options: audio_options,
+                        on_change: move |v: String| edit_template(settings, &id_audio, |x| x.audio_id = v),
+                    }
+                    LclFldChoice {
+                        label: s_tags,
+                        value: c.metadata_id.clone(),
+                        options: tags_options,
+                        on_change: move |v: String| edit_template(settings, &id_tags, |x| x.metadata_id = v),
+                    }
+                    LclFldChoice {
+                        label: s_effects,
+                        value: c.effects_id.clone(),
+                        options: effects_options,
+                        on_change: move |v: String| edit_template(settings, &id_effects, |x| x.effects_id = v),
+                    }
+                    LclFldChoice {
+                        label: s_effects_audio,
+                        value: c.audio_effects_id.clone(),
+                        options: effects_audio_options,
+                        on_change: move |v: String| edit_template(settings, &id_effects_audio, |x| x.audio_effects_id = v),
+                    }
+                    LclFldChoice {
+                        label: s_destination,
+                        value: c.destination_id.clone(),
+                        options: destination_options,
+                        on_change: move |v: String| edit_template(settings, &id_destination, |x| x.destination_id = v),
+                    }
+                    LclFldChoice {
+                        label: s_overwrite,
+                        value: match c.overwrite { Overwrite::Skip => "skip", Overwrite::Overwrite => "overwrite", Overwrite::Rename => "rename" }.to_owned(),
+                        options: overwrite_options,
+                        on_change: move |v: String| {
+                            let o = match v.as_str() {
+                                "overwrite" => Overwrite::Overwrite,
+                                "rename" => Overwrite::Rename,
+                                _ => Overwrite::Skip,
+                            };
+                            edit_template(settings, &id_overwrite, |x| x.overwrite = o);
+                        },
+                    }
+                } else {
+                    p { class: "uis-hnt", "{s_empty}" }
+                }
+            }
+        }
+    }
+}
+
+/// A labelled drop-down of `(id, name)` choices.
+#[component]
+fn LclFldChoice(label: String, value: String, options: Vec<(String, String)>, on_change: EventHandler<String>) -> Element {
+    rsx! {
+        div { class: "uis-fld-labelled",
+            label { class: "uis-fld-labelled-label", "{label}" }
+            select {
+                class: "uis-ddn-std",
+                value: "{value}",
+                onchange: move |e| on_change.call(e.value()),
+                for (id, name) in options {
+                    option { key: "{id}", value: "{id}", selected: id == value, "{name}" }
+                }
+            }
+        }
+    }
+}
+
 /// The Notifications tab of Settings.
 #[component]
 pub fn NotifyEditor(settings: Signal<Settings>) -> Element {
@@ -1454,8 +1373,8 @@ pub fn NotifyEditor(settings: Signal<Settings>) -> Element {
     let s_notify = i18n::t(&lang, "lblStgNotify");
     let on = settings.read().notify;
     rsx! {
-        div { class: "manager",
-            div { class: "manager-form",
+        div { class: "uis-lvw-edit",
+            div { class: "uis-lvw-edit-form",
                 div { class: "uis-fld-labelled",
                     label { class: "uis-chk-lbl",
                         input {
